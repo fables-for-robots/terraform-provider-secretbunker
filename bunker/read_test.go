@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	secretbunker "github.com/fables-for-robots/go-secret-bunker-iroh"
@@ -193,4 +194,125 @@ func TestReaderDialFailure(t *testing.T) {
 	if _, err := r.Read(t.Context(), "g", nil); !errors.Is(err, broken) || !strings.Contains(err.Error(), "abcd") {
 		t.Errorf("error %v", err)
 	}
+}
+
+// stalledClient is a bunker that accepts, and never answers: as with the
+// real client, a request ends only when the connection is closed.
+type stalledClient struct {
+	fakeSource
+	reading chan struct{} // closed once a request waits
+	gone    chan struct{} // closed by Close
+}
+
+func newStalled() *stalledClient {
+	return &stalledClient{reading: make(chan struct{}), gone: make(chan struct{})}
+}
+
+func (c *stalledClient) List(context.Context, string) (secretbunker.Names, error) {
+	close(c.reading)
+	<-c.gone
+	return nil, errors.New("Application error 0x0 (local)")
+}
+
+func (c *stalledClient) Close(context.Context) error {
+	close(c.gone) // panics when closed twice
+	return nil
+}
+
+func TestReaderIsInterrupted(t *testing.T) {
+	c := newStalled()
+	r := NewReader(Config{Server: "abcd"})
+	r.dial = func(context.Context, Config) (client, error) { return c, nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	errs := make(chan error, 2)
+	go func() { _, err := r.Read(ctx, "g", nil); errs <- err }()
+	<-c.reading
+	// The second one waits for its turn.
+	go func() { _, err := r.Read(ctx, "g", nil); errs <- err }()
+	cancel()
+	for range 2 {
+		select {
+		case err := <-errs:
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "0x0") {
+				t.Errorf("error %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("not interrupted")
+		}
+	}
+}
+
+func TestReaderTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReader(Config{Server: "abcd"})
+		dials := 0
+		r.dial = func(context.Context, Config) (client, error) { dials++; return newStalled(), nil }
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				_, err := r.Read(t.Context(), "g", nil)
+				if err == nil || !strings.Contains(err.Error(), "abcd") || !strings.Contains(err.Error(), "1m0s") {
+					t.Errorf("error %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		if took := time.Since(start); took != time.Minute || dials != 1 {
+			t.Errorf("five reads took %s and %d dials", took, dials)
+		}
+	})
+}
+
+// Those that wait behind a dial that fails fail with it. A read that starts
+// afterwards dials again.
+func TestReaderFailsTheQueueTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		broken := errors.New("no route")
+		r := NewReader(Config{Server: "abcd"})
+		dials := 0
+		r.dial = func(context.Context, Config) (client, error) {
+			dials++
+			if dials > 1 {
+				return &fakeSource{}, nil
+			}
+			time.Sleep(10 * time.Second)
+			return nil, broken
+		}
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				if _, err := r.Read(t.Context(), "g", nil); !errors.Is(err, broken) {
+					t.Errorf("error %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		if dials != 1 {
+			t.Errorf("%d dials", dials)
+		}
+		if _, err := r.Read(t.Context(), "g", nil); err != nil {
+			t.Errorf("a later read: %v", err)
+		}
+	})
+}
+
+// A refused group is no failure of the bunker: the others are still read.
+func TestReaderDenialIsNotShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewReader(Config{})
+		r.dial = func(context.Context, Config) (client, error) {
+			time.Sleep(time.Second)
+			return &fakeSource{}, nil
+		}
+		var wg sync.WaitGroup
+		for _, group := range []string{"other", "other", "g", "g"} {
+			wg.Go(func() {
+				if _, err := r.Read(t.Context(), group, nil); (err != nil) != (group == "other") {
+					t.Errorf("%s: %v", group, err)
+				}
+			})
+		}
+		wg.Wait()
+	})
 }

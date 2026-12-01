@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -359,6 +360,34 @@ func TestUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(out, "Cannot read secrets") || !strings.Contains(out, b.id) {
 		t.Error(out)
+	}
+}
+
+// The installation the README describes, with `tofu init`.
+func TestInstalledInMirror(t *testing.T) {
+	m := newModule(t, providerBlock()+block("x", `group = "g"`))
+	mirror := filepath.Join(m.dir, "mirror")
+	dir := filepath.Join(mirror, "registry.opentofu.org/fables-for-robots/secretbunker/0.1.0", runtime.GOOS+"_"+runtime.GOARCH)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(provider, "terraform-provider-secretbunker"), filepath.Join(dir, "terraform-provider-secretbunker_v0.1.0")); err != nil {
+		t.Fatal(err)
+	}
+	m.write("tofu.rc", fmt.Sprintf(`provider_installation {
+  filesystem_mirror {
+    path    = %q
+    include = ["fables-for-robots/secretbunker"]
+  }
+  direct {
+    exclude = ["fables-for-robots/secretbunker"]
+  }
+}
+`, mirror))
+	m.mustTofu("init")
+	m.mustTofu("apply", "-auto-approve")
+	if got := m.result("x"); !reflect.DeepEqual(got, wholeGroup()) {
+		t.Errorf("got %v", got)
 	}
 }
 

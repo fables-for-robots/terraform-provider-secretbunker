@@ -84,35 +84,61 @@ session at the relay.
 
 ```sh
 # where tofu runs; prints the EndpointId
-secret-bunker-iroh keygen-endpoint --out tofu.key
+secret-bunker-iroh keygen-endpoint --out ~/.config/tofu-secretbunker/tofu.key
 
 # as an admin of the bunker
 secret-bunker-iroh client add-identity --name tofu --id <EndpointId>
 secret-bunker-iroh client grant --group prod --identity tofu --perms r
 ```
 
-## Installing
-
-The provider is not in the registry. Build it:
-
-```sh
-nix build --option allow-unsafe-native-code-during-evaluation true   # result/bin
-go build -o ~/.local/lib/tofu/terraform-provider-secretbunker .      # or with Go
-```
-
-and name the directory it is in, as an absolute path, in `~/.tofurc`:
-
 ```hcl
-provider_installation {
-  dev_overrides {
-    "fables-for-robots/secretbunker" = "/home/me/.local/lib/tofu"
-  }
-  direct {}
+provider "secretbunker" {
+  server   = "5866666666666666666666666666666666666666666666666666666666666666"
+  key_file = pathexpand("~/.config/tofu-secretbunker/tofu.key")
 }
 ```
 
-With that, OpenTofu warns that it uses an override, and needs no `tofu init`
-for this provider.
+`key_file` is the path of the file, not what is in it. A relative one starts
+where tofu runs, and `~` needs `pathexpand`. Generate the key into a directory
+of its own, as above: the CLI makes the directory private, and takes no bare
+file name.
+
+## Installing
+
+The provider is not in the registry. Put it into a directory that OpenTofu
+takes for a mirror of one:
+
+```sh
+mirror=~/.local/share/tofu-mirror
+dir=$mirror/registry.opentofu.org/fables-for-robots/secretbunker/0.1.0/$(go env GOOS)_$(go env GOARCH)
+mkdir -p "$dir"
+go build -o "$dir/terraform-provider-secretbunker_v0.1.0" .
+```
+
+(`nix build --option allow-unsafe-native-code-during-evaluation true` builds it
+too, as `result/bin/terraform-provider-secretbunker`.) Name the mirror, as an
+absolute path, in `~/.tofurc`:
+
+```hcl
+provider_installation {
+  filesystem_mirror {
+    path    = "/home/me/.local/share/tofu-mirror"
+    include = ["fables-for-robots/secretbunker"]
+  }
+  direct {
+    exclude = ["fables-for-robots/secretbunker"]
+  }
+}
+```
+
+After that, `tofu init` finds it. A new build needs a new version in both
+names: OpenTofu refuses another program under a version whose checksum is
+already in `.terraform.lock.hcl`.
+
+To work on the provider itself, a `dev_overrides` entry with the directory of
+the built program is handier. `tofu init` still asks the registry for an
+overridden provider and fails, so it suits a configuration that uses no other
+provider.
 
 ## Testing
 

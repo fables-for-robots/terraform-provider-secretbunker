@@ -161,3 +161,30 @@ func TestFindKeyMalformedIsNotRepeated(t *testing.T) {
 		t.Errorf("variable: %v", err)
 	}
 }
+
+// A key that stands where the path of one belongs is not repeated, nor is
+// one with a typing mistake.
+func TestFindKeyGivenAsPathIsNotRepeated(t *testing.T) {
+	_, h := newKey(t)
+	for _, misplaced := range []string{h, h + "\n", h[:63], h[:62] + "zz", strings.ToUpper(h), "0x" + h} {
+		_, err := FindKey(misplaced, func(string) string { return "" })
+		checkMisplaced(t, err, "key_file", h)
+		_, err = FindKey("", func(name string) string {
+			return map[string]string{"SECRET_BUNKER_KEY_FILE": misplaced}[name]
+		})
+		checkMisplaced(t, err, "SECRET_BUNKER_KEY_FILE", h)
+	}
+}
+
+func checkMisplaced(t *testing.T, err error, source, h string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), h[:20]) {
+		t.Errorf("repeats the key: %v", err)
+	}
+	if !strings.Contains(err.Error(), source) || !strings.Contains(err.Error(), "path") {
+		t.Errorf("does not say that %s takes a path: %v", source, err)
+	}
+}
