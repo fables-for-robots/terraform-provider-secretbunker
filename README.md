@@ -105,40 +105,17 @@ file name.
 
 ## Installing
 
-The provider is not in the registry. Put it into a directory that OpenTofu
-takes for a mirror of one:
+`tofu init` gets the provider from the OpenTofu registry.
 
-```sh
-mirror=~/.local/share/tofu-mirror
-dir=$mirror/registry.opentofu.org/fables-for-robots/secretbunker/0.1.0/$(go env GOOS)_$(go env GOARCH)
-mkdir -p "$dir"
-go build -o "$dir/terraform-provider-secretbunker_v0.1.0" .
-```
+To work on the provider itself, build it and name its directory in a
+`dev_overrides` entry of `~/.tofurc`. `tofu init` still asks the registry for
+an overridden provider.
 
-(`nix build --option allow-unsafe-native-code-during-evaluation true` builds it
-too, as `result/bin/terraform-provider-secretbunker`.) Name the mirror, as an
-absolute path, in `~/.tofurc`:
+## Releasing
 
-```hcl
-provider_installation {
-  filesystem_mirror {
-    path    = "/home/me/.local/share/tofu-mirror"
-    include = ["fables-for-robots/secretbunker"]
-  }
-  direct {
-    exclude = ["fables-for-robots/secretbunker"]
-  }
-}
-```
-
-After that, `tofu init` finds it. A new build needs a new version in both
-names: OpenTofu refuses another program under a version whose checksum is
-already in `.terraform.lock.hcl`.
-
-To work on the provider itself, a `dev_overrides` entry with the directory of
-the built program is handier. `tofu init` still asks the registry for an
-overridden provider and fails, so it suits a configuration that uses no other
-provider.
+Push a tag `v1.2.3`. The release workflow builds and signs the files, and the
+registry takes them from the GitHub release. A version that is in the registry
+cannot be changed.
 
 ## Testing
 
