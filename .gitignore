@@ -12,3 +12,6 @@
 
 /.superpowers/
 .DS_Store
+
+# goreleaser
+/dist/
