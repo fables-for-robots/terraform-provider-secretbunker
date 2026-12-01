@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The Rust server, for the end-to-end tests.
+      - uses: actions/checkout@v5
+        with:
+          repository: fables-for-robots/secret-bunker-iroh
+          path: server
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      # Without the wrapper, which would change what the tests see of tofu.
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.14
+          tofu_wrapper: false
+
+      - name: Check gofmt
+        run: test -z "$(gofmt -l bunker e2e provider main.go)"
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Build Rust server
+        run: cargo build --manifest-path server/Cargo.toml --bin secret-bunker-iroh
+
+      - name: Tests (unit + end to end with tofu and the Rust server)
+        env:
+          SECRET_BUNKER_BIN: ${{ github.workspace }}/server/target/debug/secret-bunker-iroh
+        run: go test -race -v ./...
