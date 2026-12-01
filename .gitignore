@@ -1,0 +1,14 @@
+# nix build
+/result
+/result-*
+
+# direnv
+/.direnv/
+
+# go build and go test -c
+/terraform-provider-secretbunker
+*.test
+*.out
+
+/.superpowers/
+.DS_Store
